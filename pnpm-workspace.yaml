@@ -1,0 +1,8 @@
+packages:
+  - 'shared'
+  - 'customer-app'
+  - 'admin-app'
+  - 'kds-app'
+
+allowBuilds:
+  esbuild: true

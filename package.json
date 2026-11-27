@@ -1,0 +1,20 @@
+{
+  "name": "qr-restaurant-food-ordering-system",
+  "version": "1.0.0",
+  "private": true,
+  "description": "QR Code-Based Restaurant & Hotel Food Ordering and Management System",
+  "scripts": {
+    "dev": "node scripts/dev.js",
+    "server": "node server/index.js",
+    "dev:customer": "pnpm --filter customer-app dev",
+    "dev:admin": "pnpm --filter admin-app dev",
+    "dev:kds": "pnpm --filter kds-app dev",
+    "build": "pnpm --filter shared build && pnpm --filter customer-app build && pnpm --filter admin-app build && pnpm --filter kds-app build",
+    "build:customer": "pnpm --filter customer-app build",
+    "build:admin": "pnpm --filter admin-app build",
+    "build:kds": "pnpm --filter kds-app build"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}

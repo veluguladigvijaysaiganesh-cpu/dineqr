@@ -1,0 +1,1 @@
+{"version":3,"file":"audioAlert.d.ts","sourceRoot":"","sources":["audioAlert.ts"],"names":[],"mappings":"AAKA,cAAM,wBAAwB;IAC5B,OAAO,CAAC,QAAQ,CAA6B;IAC7C,OAAO,CAAC,SAAS,CAAiB;;IAMlC,OAAO,CAAC,eAAe;IAchB,UAAU,CAAC,OAAO,EAAE,OAAO;IAI3B,UAAU,IAAI,OAAO;IAI5B;;OAEG;IACI,iBAAiB;IAwCxB;;OAEG;IACI,cAAc;CAoBtB;AAED,eAAO,MAAM,UAAU,0BAAiC,CAAC"}

@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.vite/
+.env
+.env.local
+.env.production
+.DS_Store
+*.log
+server/data.json
+node_modules
