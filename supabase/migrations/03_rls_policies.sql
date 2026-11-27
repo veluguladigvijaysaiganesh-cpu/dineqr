@@ -1,9 +1,9 @@
--- ==============================================================================
--- QR-BASED RESTAURANT & HOTEL FOOD ORDERING MANAGEMENT SYSTEM
--- Schema Migration 03: Row Level Security (RLS) & Realtime Publication
--- ==============================================================================
+-- ============================================================
+-- DineQR - Secure Migration 03
+-- Row Level Security and Realtime
+-- ============================================================
 
--- Enable Row Level Security on all tables
+-- 1. Enable RLS
 ALTER TABLE public.restaurants ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.restaurant_members ENABLE ROW LEVEL SECURITY;
@@ -15,188 +15,407 @@ ALTER TABLE public.order_items ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.order_status_history ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.restaurant_settings ENABLE ROW LEVEL SECURITY;
 
--- Helper security functions
+-- 2. Security helper functions
+
 CREATE OR REPLACE FUNCTION public.is_super_admin()
-RETURNS BOOLEAN AS $$
-BEGIN
-    RETURN EXISTS (
-        SELECT 1 FROM public.profiles
-        WHERE id = auth.uid() AND role = 'super_admin'
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+    SELECT EXISTS (
+        SELECT 1
+        FROM public.profiles
+        WHERE id = auth.uid()
+          AND role = 'super_admin'
     );
-END;
-$$ LANGUAGE plpgsql SECURITY DEFINER;
+$$;
 
-CREATE OR REPLACE FUNCTION public.has_restaurant_access(p_restaurant_id UUID)
-RETURNS BOOLEAN AS $$
-BEGIN
-    -- Super admins have platform-wide access
-    IF public.is_super_admin() THEN
-        RETURN TRUE;
-    END IF;
+CREATE OR REPLACE FUNCTION public.has_restaurant_access(
+    p_restaurant_id UUID
+)
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+    SELECT
+        public.is_super_admin()
+        OR EXISTS (
+            SELECT 1
+            FROM public.restaurant_members
+            WHERE restaurant_id = p_restaurant_id
+              AND profile_id = auth.uid()
+              AND is_active = TRUE
+        );
+$$;
 
-    -- Check if user is an active member or owner of the restaurant
-    RETURN EXISTS (
-        SELECT 1 FROM public.restaurant_members
-        WHERE restaurant_id = p_restaurant_id 
-          AND profile_id = auth.uid() 
+CREATE OR REPLACE FUNCTION public.is_restaurant_owner(
+    p_restaurant_id UUID
+)
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+    SELECT
+        public.is_super_admin()
+        OR EXISTS (
+            SELECT 1
+            FROM public.restaurant_members
+            WHERE restaurant_id = p_restaurant_id
+              AND profile_id = auth.uid()
+              AND is_active = TRUE
+              AND role IN ('owner', 'super_admin')
+        );
+$$;
+
+CREATE OR REPLACE FUNCTION public.is_restaurant_active(
+    p_restaurant_id UUID
+)
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+    SELECT EXISTS (
+        SELECT 1
+        FROM public.restaurants
+        WHERE id = p_restaurant_id
           AND is_active = TRUE
     );
+$$;
+
+-- 3. Remove existing policies to avoid duplicate/conflicting rules
+
+DO $$
+DECLARE
+    p RECORD;
+BEGIN
+    FOR p IN
+        SELECT schemaname, tablename, policyname
+        FROM pg_policies
+        WHERE schemaname = 'public'
+          AND tablename IN (
+              'restaurants',
+              'profiles',
+              'restaurant_members',
+              'restaurant_tables',
+              'food_categories',
+              'menu_items',
+              'orders',
+              'order_items',
+              'order_status_history',
+              'restaurant_settings'
+          )
+    LOOP
+        EXECUTE format(
+            'DROP POLICY IF EXISTS %I ON %I.%I',
+            p.policyname,
+            p.schemaname,
+            p.tablename
+        );
+    END LOOP;
 END;
-$$ LANGUAGE plpgsql SECURITY DEFINER;
+$$;
 
+-- 4. RESTAURANTS
 
--- 1. RESTAURANTS POLICIES
--- Anyone can view active restaurants (public customer menu)
-CREATE POLICY "Public can view active restaurants"
-ON public.restaurants FOR SELECT
+CREATE POLICY "Public read active restaurants"
+ON public.restaurants
+FOR SELECT
+TO anon, authenticated
 USING (is_active = TRUE);
 
--- Staff with access can view and update their restaurant
-CREATE POLICY "Staff can update assigned restaurant"
-ON public.restaurants FOR UPDATE
-USING (public.has_restaurant_access(id));
+CREATE POLICY "Staff update assigned restaurants"
+ON public.restaurants
+FOR UPDATE
+TO authenticated
+USING (public.has_restaurant_access(id))
+WITH CHECK (public.has_restaurant_access(id));
 
--- Super admin can insert and delete restaurants
-CREATE POLICY "Super admin can manage all restaurants"
-ON public.restaurants FOR ALL
-USING (public.is_super_admin());
+CREATE POLICY "Super admins manage restaurants"
+ON public.restaurants
+FOR ALL
+TO authenticated
+USING (public.is_super_admin())
+WITH CHECK (public.is_super_admin());
 
+-- 5. PROFILES
 
--- 2. PROFILES POLICIES
-CREATE POLICY "Users can view their own profile"
-ON public.profiles FOR SELECT
-USING (id = auth.uid() OR public.is_super_admin());
+CREATE POLICY "Users read own profile"
+ON public.profiles
+FOR SELECT
+TO authenticated
+USING (
+    id = auth.uid()
+    OR public.is_super_admin()
+);
 
-CREATE POLICY "Users can update their own profile"
-ON public.profiles FOR UPDATE
-USING (id = auth.uid());
+CREATE POLICY "Users update own profile"
+ON public.profiles
+FOR UPDATE
+TO authenticated
+USING (id = auth.uid())
+WITH CHECK (id = auth.uid());
 
+CREATE POLICY "Super admins manage profiles"
+ON public.profiles
+FOR ALL
+TO authenticated
+USING (public.is_super_admin())
+WITH CHECK (public.is_super_admin());
 
--- 3. RESTAURANT MEMBERS POLICIES
-CREATE POLICY "Staff can view members in their restaurant"
-ON public.restaurant_members FOR SELECT
+-- Prevent users from changing protected profile columns
+REVOKE UPDATE ON public.profiles FROM anon, authenticated;
+
+GRANT UPDATE (full_name, phone, avatar_url)
+ON public.profiles TO authenticated;
+
+-- 6. RESTAURANT MEMBERS
+
+CREATE POLICY "Staff read their restaurant members"
+ON public.restaurant_members
+FOR SELECT
+TO authenticated
 USING (public.has_restaurant_access(restaurant_id));
 
-CREATE POLICY "Owners can manage members in their restaurant"
-ON public.restaurant_members FOR ALL
+CREATE POLICY "Owners manage restaurant members"
+ON public.restaurant_members
+FOR ALL
+TO authenticated
+USING (public.is_restaurant_owner(restaurant_id))
+WITH CHECK (public.is_restaurant_owner(restaurant_id));
+
+-- 7. RESTAURANT TABLES
+
+CREATE POLICY "Staff manage restaurant tables"
+ON public.restaurant_tables
+FOR ALL
+TO authenticated
+USING (public.has_restaurant_access(restaurant_id))
+WITH CHECK (public.has_restaurant_access(restaurant_id));
+
+-- No anonymous direct table access.
+-- QR table lookup should be handled through a controlled RPC.
+
+-- 8. FOOD CATEGORIES
+
+CREATE POLICY "Public read active categories"
+ON public.food_categories
+FOR SELECT
+TO anon, authenticated
 USING (
-    public.is_super_admin() OR 
+    is_active = TRUE
+    AND public.is_restaurant_active(restaurant_id)
+);
+
+CREATE POLICY "Staff manage categories"
+ON public.food_categories
+FOR ALL
+TO authenticated
+USING (public.has_restaurant_access(restaurant_id))
+WITH CHECK (public.has_restaurant_access(restaurant_id));
+
+-- 9. MENU ITEMS
+
+CREATE POLICY "Public read available menu items"
+ON public.menu_items
+FOR SELECT
+TO anon, authenticated
+USING (
+    is_available = TRUE
+    AND public.is_restaurant_active(restaurant_id)
+);
+
+CREATE POLICY "Staff manage menu items"
+ON public.menu_items
+FOR ALL
+TO authenticated
+USING (public.has_restaurant_access(restaurant_id))
+WITH CHECK (public.has_restaurant_access(restaurant_id));
+
+-- 10. ORDERS
+
+CREATE POLICY "Staff read their restaurant orders"
+ON public.orders
+FOR SELECT
+TO authenticated
+USING (public.has_restaurant_access(restaurant_id));
+
+CREATE POLICY "Staff update their restaurant orders"
+ON public.orders
+FOR UPDATE
+TO authenticated
+USING (public.has_restaurant_access(restaurant_id))
+WITH CHECK (public.has_restaurant_access(restaurant_id));
+
+CREATE POLICY "Staff insert restaurant orders"
+ON public.orders
+FOR INSERT
+TO authenticated
+WITH CHECK (public.has_restaurant_access(restaurant_id));
+
+CREATE POLICY "Super admins manage orders"
+ON public.orders
+FOR ALL
+TO authenticated
+USING (public.is_super_admin())
+WITH CHECK (public.is_super_admin());
+
+-- 11. ORDER ITEMS
+
+CREATE POLICY "Staff read order items"
+ON public.order_items
+FOR SELECT
+TO authenticated
+USING (
     EXISTS (
-        SELECT 1 FROM public.restaurant_members
-        WHERE restaurant_id = restaurant_members.restaurant_id 
-          AND profile_id = auth.uid() 
-          AND role IN ('owner', 'super_admin')
+        SELECT 1
+        FROM public.orders o
+        WHERE o.id = order_id
+          AND public.has_restaurant_access(o.restaurant_id)
     )
 );
 
-
--- 4. RESTAURANT TABLES POLICIES
--- Anyone can view active tables (for QR token verification)
-CREATE POLICY "Public can view active tables"
-ON public.restaurant_tables FOR SELECT
-USING (is_active = TRUE);
-
--- Staff can view all and manage tables for their restaurant
-CREATE POLICY "Staff can manage tables in their restaurant"
-ON public.restaurant_tables FOR ALL
-USING (public.has_restaurant_access(restaurant_id));
-
-
--- 5. FOOD CATEGORIES POLICIES
--- Anyone can view active categories
-CREATE POLICY "Public can view active categories"
-ON public.food_categories FOR SELECT
-USING (is_active = TRUE);
-
--- Staff can manage categories
-CREATE POLICY "Staff can manage categories in their restaurant"
-ON public.food_categories FOR ALL
-USING (public.has_restaurant_access(restaurant_id));
-
-
--- 6. MENU ITEMS POLICIES
--- Anyone can view available menu items
-CREATE POLICY "Public can view menu items"
-ON public.menu_items FOR SELECT
-USING (TRUE);
-
--- Staff can manage menu items
-CREATE POLICY "Staff can manage menu items in their restaurant"
-ON public.menu_items FOR ALL
-USING (public.has_restaurant_access(restaurant_id));
-
-
--- 7. ORDERS POLICIES
--- Public can view specific orders (e.g. for customer order tracking page)
-CREATE POLICY "Public can view individual order"
-ON public.orders FOR SELECT
-USING (TRUE);
-
--- Staff can view and manage all orders for their restaurant
-CREATE POLICY "Staff can view orders for their restaurant"
-ON public.orders FOR SELECT
-USING (public.has_restaurant_access(restaurant_id));
-
-CREATE POLICY "Staff can update orders for their restaurant"
-ON public.orders FOR UPDATE
-USING (public.has_restaurant_access(restaurant_id));
-
--- Direct insert is allowed or via validate_and_place_order
-CREATE POLICY "Public can insert orders"
-ON public.orders FOR INSERT
-WITH CHECK (TRUE);
-
-
--- 8. ORDER ITEMS POLICIES
-CREATE POLICY "Public can view order items"
-ON public.order_items FOR SELECT
-USING (TRUE);
-
-CREATE POLICY "Staff can view order items for their restaurant"
-ON public.order_items FOR ALL
+CREATE POLICY "Staff manage order items"
+ON public.order_items
+FOR ALL
+TO authenticated
 USING (
     EXISTS (
-        SELECT 1 FROM public.orders
-        WHERE orders.id = order_items.order_id
-          AND public.has_restaurant_access(orders.restaurant_id)
+        SELECT 1
+        FROM public.orders o
+        WHERE o.id = order_id
+          AND public.has_restaurant_access(o.restaurant_id)
+    )
+)
+WITH CHECK (
+    EXISTS (
+        SELECT 1
+        FROM public.orders o
+        WHERE o.id = order_id
+          AND public.has_restaurant_access(o.restaurant_id)
     )
 );
 
-CREATE POLICY "Public can insert order items"
-ON public.order_items FOR INSERT
-WITH CHECK (TRUE);
+-- 12. ORDER STATUS HISTORY
 
-
--- 9. ORDER STATUS HISTORY POLICIES
-CREATE POLICY "Public can view order history"
-ON public.order_status_history FOR SELECT
-USING (TRUE);
-
-CREATE POLICY "Staff can manage order history"
-ON public.order_status_history FOR ALL
+CREATE POLICY "Staff read order history"
+ON public.order_status_history
+FOR SELECT
+TO authenticated
 USING (
     EXISTS (
-        SELECT 1 FROM public.orders
-        WHERE orders.id = order_status_history.order_id
-          AND public.has_restaurant_access(orders.restaurant_id)
+        SELECT 1
+        FROM public.orders o
+        WHERE o.id = order_id
+          AND public.has_restaurant_access(o.restaurant_id)
     )
 );
 
+CREATE POLICY "Staff insert order history"
+ON public.order_status_history
+FOR INSERT
+TO authenticated
+WITH CHECK (
+    EXISTS (
+        SELECT 1
+        FROM public.orders o
+        WHERE o.id = order_id
+          AND public.has_restaurant_access(o.restaurant_id)
+    )
+);
 
--- 10. RESTAURANT SETTINGS POLICIES
-CREATE POLICY "Public can view settings"
-ON public.restaurant_settings FOR SELECT
-USING (TRUE);
+-- 13. RESTAURANT SETTINGS
 
-CREATE POLICY "Staff can manage settings for their restaurant"
-ON public.restaurant_settings FOR ALL
+CREATE POLICY "Staff read restaurant settings"
+ON public.restaurant_settings
+FOR SELECT
+TO authenticated
 USING (public.has_restaurant_access(restaurant_id));
 
+CREATE POLICY "Staff manage restaurant settings"
+ON public.restaurant_settings
+FOR ALL
+TO authenticated
+USING (public.has_restaurant_access(restaurant_id))
+WITH CHECK (public.has_restaurant_access(restaurant_id));
 
--- REALTIME REPLICATION CONFIGURATION
--- Ensure Supabase Realtime emits full row payloads for live order tracking and kitchen displays
-ALTER PUBLICATION supabase_realtime ADD TABLE public.orders;
-ALTER PUBLICATION supabase_realtime ADD TABLE public.order_items;
-ALTER PUBLICATION supabase_realtime ADD TABLE public.order_status_history;
-ALTER PUBLICATION supabase_realtime ADD TABLE public.restaurant_tables;
+-- 14. RPC permissions
 
+-- Order placement must be handled by the validated RPC.
+-- Do not expose direct order table insertion to anonymous users.
+
+REVOKE INSERT, UPDATE, DELETE
+ON public.orders
+FROM anon;
+
+REVOKE INSERT, UPDATE, DELETE
+ON public.order_items
+FROM anon;
+
+REVOKE INSERT, UPDATE, DELETE
+ON public.order_status_history
+FROM anon;
+
+-- Keep status-changing RPC restricted until its authorization
+-- checks have been reviewed and secured.
+REVOKE EXECUTE ON FUNCTION public.update_order_status(
+    UUID,
+    public.order_status,
+    UUID,
+    TEXT,
+    TEXT,
+    INT
+) FROM PUBLIC, anon, authenticated;
+
+-- 15. Realtime publication
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1
+        FROM pg_publication_tables
+        WHERE pubname = 'supabase_realtime'
+          AND schemaname = 'public'
+          AND tablename = 'orders'
+    ) THEN
+        ALTER PUBLICATION supabase_realtime ADD TABLE public.orders;
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1
+        FROM pg_publication_tables
+        WHERE pubname = 'supabase_realtime'
+          AND schemaname = 'public'
+          AND tablename = 'order_items'
+    ) THEN
+        ALTER PUBLICATION supabase_realtime ADD TABLE public.order_items;
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1
+        FROM pg_publication_tables
+        WHERE pubname = 'supabase_realtime'
+          AND schemaname = 'public'
+          AND tablename = 'order_status_history'
+    ) THEN
+        ALTER PUBLICATION supabase_realtime ADD TABLE public.order_status_history;
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1
+        FROM pg_publication_tables
+        WHERE pubname = 'supabase_realtime'
+          AND schemaname = 'public'
+          AND tablename = 'restaurant_tables'
+    ) THEN
+        ALTER PUBLICATION supabase_realtime ADD TABLE public.restaurant_tables;
+    END IF;
+END;
+$$;
