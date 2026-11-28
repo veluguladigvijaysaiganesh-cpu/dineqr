@@ -5,6 +5,12 @@ export const isSupabaseConfigured = Boolean(supabaseUrl &&
     supabaseAnonKey &&
     !supabaseUrl.includes('placeholder') &&
     !supabaseAnonKey.includes('placeholder'));
+console.log('Supabase diagnostic:', {
+    urlPresent: Boolean(supabaseUrl),
+    keyPresent: Boolean(supabaseAnonKey),
+    urlValid: supabaseUrl.startsWith('https://'),
+    configured: isSupabaseConfigured
+});
 export const supabase = isSupabaseConfigured
     ? createClient(supabaseUrl, supabaseAnonKey, {
         auth: {

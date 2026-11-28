@@ -1,6 +1,6 @@
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 
-declare global {
+ declare global {
   interface ImportMeta {
     readonly env: {
       readonly VITE_SUPABASE_URL: string;
@@ -8,7 +8,6 @@ declare global {
     };
   }
 }
-
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || '';
 const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY || '';
 
@@ -18,6 +17,13 @@ export const isSupabaseConfigured = Boolean(
   !supabaseUrl.includes('placeholder') &&
   !supabaseAnonKey.includes('placeholder')
 );
+
+console.log('Supabase diagnostic:', {
+  urlPresent: Boolean(supabaseUrl),
+  keyPresent: Boolean(supabaseAnonKey),
+  urlValid: supabaseUrl.startsWith('https://'),
+  configured: isSupabaseConfigured
+});
 
 export const supabase: SupabaseClient | null = isSupabaseConfigured
   ? createClient(supabaseUrl, supabaseAnonKey, {
@@ -32,3 +38,4 @@ export const supabase: SupabaseClient | null = isSupabaseConfigured
       }
     })
   : null;
+ 
