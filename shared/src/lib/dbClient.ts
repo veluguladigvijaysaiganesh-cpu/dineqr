@@ -190,7 +190,8 @@ export const dbClient = {
 
   async getTableByToken(token: string): Promise<RestaurantTable | null> {
     if (isSupabaseConfigured && supabase) {
-      const { data } = await supabase.from('restaurant_tables').select('*').eq('qr_code_token', token).single();
+     const { data, error } = await supabase.from('restaurant_tables').select('*').eq('qr_code_token', token).single();
+console.log('[Supabase getTableByToken]', { token, data, error });
       if (data) return data;
     }
     return fetchApi<RestaurantTable | null>(`/tables/token/${token}`, {}, INITIAL_TABLES.find(t => t.qr_code_token === token) || null);

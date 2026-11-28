@@ -167,7 +167,8 @@ export const dbClient = {
     },
     async getTableByToken(token) {
         if (isSupabaseConfigured && supabase) {
-            const { data } = await supabase.from('restaurant_tables').select('*').eq('qr_code_token', token).single();
+            const { data, error } = await supabase.from('restaurant_tables').select('*').eq('qr_code_token', token).single();
+            console.log('[Supabase getTableByToken]', { token, data, error });
             if (data)
                 return data;
         }
