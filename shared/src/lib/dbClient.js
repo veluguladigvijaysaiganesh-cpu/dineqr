@@ -270,13 +270,20 @@ export const dbClient = {
     },
     async getOrder(orderId) {
         if (isSupabaseConfigured && supabase) {
-            const { data } = await supabase
-                .from('orders')
-                .select('*, items:order_items(*), table:restaurant_tables(*), restaurant:restaurants(*)')
-                .eq('id', orderId)
-                .single();
-            if (data)
-                return data;
+            const { data, error } = await supabase.rpc('get_order_for_tracking', {
+                p_order_id: orderId
+            });
+            if (!error && data?.order) {
+                return {
+                    ...data.order,
+                    items: data.items || [],
+                    table: data.table || undefined,
+                    restaurant: data.restaurant || undefined
+                };
+            }
+            if (error) {
+                console.error('Supabase order tracking error:', error);
+            }
         }
         return fetchApi(`/orders/${orderId}`, {}, null);
     },
@@ -288,39 +295,36 @@ export const dbClient = {
      */
     async placeOrder(payload) {
         if (isSupabaseConfigured && supabase) {
-            try {
-                const { data } = await supabase.rpc('validate_and_place_order', {
-                    p_restaurant_id: payload.restaurant_id,
-                    p_table_id: payload.table_id,
-                    p_customer_name: payload.customer_name || null,
-                    p_customer_phone: payload.customer_phone || null,
-                    p_special_instructions: payload.special_instructions || null,
-                    p_items: payload.items
-                });
-                if (data?.order_id) {
-                    const created = await this.getOrder(data.order_id);
-                    if (created)
-                        return created;
+            const { data, error } = await supabase.rpc('validate_and_place_order', {
+                p_restaurant_id: payload.restaurant_id,
+                p_table_id: payload.table_id,
+                p_customer_name: payload.customer_name || null,
+                p_customer_phone: payload.customer_phone || null,
+                p_special_instructions: payload.special_instructions || null,
+                p_items: payload.items
+            });
+            if (error) {
+                throw new Error(error.message || 'Failed to place order.');
+            }
+            if (data?.order_id) {
+                const createdOrder = await this.getOrder(data.order_id);
+                if (!createdOrder) {
+                    throw new Error(`Order ${data.order_number || data.order_id} was created, but tracking details could not be loaded.`);
                 }
+                try {
+                    const historyKey = 'dineqr_my_orders';
+                    const myOrders = getCached(historyKey, []);
+                    if (!myOrders.includes(createdOrder.id)) {
+                        myOrders.unshift(createdOrder.id);
+                        setCached(historyKey, myOrders);
+                    }
+                }
+                catch { }
+                return createdOrder;
             }
-            catch (e) { }
+            throw new Error(data?.message || 'Supabase did not return an order ID.');
         }
-        // Call shared backend server
-        const createdOrder = await fetchApi('/orders', {
-            method: 'POST',
-            body: JSON.stringify(payload)
-        });
-        // Also cache placed order in local browser history
-        try {
-            const historyKey = 'dineqr_my_orders';
-            const myOrders = getCached(historyKey, []);
-            if (!myOrders.includes(createdOrder.id)) {
-                myOrders.unshift(createdOrder.id);
-                setCached(historyKey, myOrders);
-            }
-        }
-        catch { }
-        return createdOrder;
+        throw new Error('Supabase is not configured. Online ordering is unavailable.');
     },
     /**
      * SEND ORDER RECEIPT
