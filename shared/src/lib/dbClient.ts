@@ -407,30 +407,41 @@ console.log('[Supabase getTableByToken]', { token, data, error });
   },
 
   // ORDERS
-  async getOrders(restaurantId: string): Promise<Order[]> {
-    if (isSupabaseConfigured && supabase) {
-        const { data, error } = await supabase
-            .from('orders')
-            .select('*, items:order_items(*), table:restaurant_tables(*)')
-            .eq('restaurant_id', restaurantId)
-            .order('placed_at', { ascending: false });
+async getOrders(restaurantId: string): Promise<Order[]> {
+  if (isSupabaseConfigured && supabase) {
 
-        if (error) {
-            console.error('[Supabase getOrders] Failed:', error);
-            throw error;
-        }
+    // TEMPORARY AUTH DIAGNOSTIC
+    const { data: sessionData, error: sessionError } =
+      await supabase.auth.getSession();
 
-        console.log('[Supabase getOrders] Orders fetched:', data?.length ?? 0);
-        return data ?? [];
+    console.log('[Orders Auth Diagnostic]', {
+      userId: sessionData.session?.user?.id ?? null,
+      hasSession: !!sessionData.session,
+      sessionError: sessionError?.message ?? null,
+      restaurantId
+    });
+
+    const { data, error } = await supabase
+      .from('orders')
+      .select('*, items:order_items(*), table:restaurant_tables(*)')
+      .eq('restaurant_id', restaurantId)
+      .order('placed_at', { ascending: false });
+
+    if (error) {
+      console.error('[Supabase getOrders] Failed:', error);
+      throw error;
     }
 
-    return fetchApi<Order[]>(
-        `/orders?restaurantId=${restaurantId}`,
-        {},
-        INITIAL_ORDERS.filter(o => o.restaurant_id === restaurantId)
-    );
-},
+    console.log('[Supabase getOrders] Orders fetched:', data?.length ?? 0);
+    return data ?? [];
+  }
 
+  return fetchApi<Order[]>(
+    `/orders?restaurantId=${restaurantId}`,
+    {},
+    INITIAL_ORDERS.filter(o => o.restaurant_id === restaurantId)
+  );
+},
  async getOrder(orderId: string): Promise<Order | null> {
   if (isSupabaseConfigured && supabase) {
     const { data, error } = await supabase.rpc('get_order_for_tracking', {
