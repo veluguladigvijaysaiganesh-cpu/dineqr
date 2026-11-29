@@ -237,16 +237,48 @@ console.log('[Supabase getTableByToken]', { token, data, error });
     await fetchApi(`/tables/${id}`, { method: 'DELETE' });
   },
 
+
   // CATEGORIES
   async getCategories(restaurantId: string): Promise<FoodCategory[]> {
     if (isSupabaseConfigured && supabase) {
-      const { data } = await supabase.from('food_categories').select('*').eq('restaurant_id', restaurantId).eq('is_active', true).order('display_order');
-      if (data) return data;
+      const { data, error } = await supabase
+        .from('food_categories')
+        .select('*')
+        .eq('restaurant_id', restaurantId)
+        .eq('is_active', true)
+        .order('display_order');
+
+      if (error) {
+        console.error('[Supabase getCategories] Failed:', error);
+        throw error;
+      }
+
+      return data ?? [];
     }
-    return fetchApi<FoodCategory[]>(`/categories?restaurantId=${restaurantId}`, {}, INITIAL_CATEGORIES.filter(c => c.restaurant_id === restaurantId));
+
+    return fetchApi<FoodCategory[]>(
+      `/categories?restaurantId=${restaurantId}`,
+      {},
+      INITIAL_CATEGORIES.filter(c => c.restaurant_id === restaurantId)
+    );
   },
 
   async addCategory(category: Omit<FoodCategory, 'id'>): Promise<FoodCategory> {
+    if (isSupabaseConfigured && supabase) {
+      const { data, error } = await supabase
+        .from('food_categories')
+        .insert(category)
+        .select()
+        .single();
+
+      if (error) {
+        console.error('[Supabase addCategory] Failed:', error);
+        throw error;
+      }
+
+      return data;
+    }
+
     return fetchApi<FoodCategory>('/categories', {
       method: 'POST',
       body: JSON.stringify(category)
@@ -256,13 +288,43 @@ console.log('[Supabase getTableByToken]', { token, data, error });
   // MENU ITEMS
   async getMenuItems(restaurantId: string): Promise<MenuItem[]> {
     if (isSupabaseConfigured && supabase) {
-      const { data } = await supabase.from('menu_items').select('*').eq('restaurant_id', restaurantId).order('display_order');
-      if (data) return data;
+      const { data, error } = await supabase
+        .from('menu_items')
+        .select('*')
+        .eq('restaurant_id', restaurantId)
+        .order('display_order');
+
+      if (error) {
+        console.error('[Supabase getMenuItems] Failed:', error);
+        throw error;
+      }
+
+      return data ?? [];
     }
-    return fetchApi<MenuItem[]>(`/menu-items?restaurantId=${restaurantId}`, {}, INITIAL_MENU_ITEMS.filter(m => m.restaurant_id === restaurantId));
+
+    return fetchApi<MenuItem[]>(
+      `/menu-items?restaurantId=${restaurantId}`,
+      {},
+      INITIAL_MENU_ITEMS.filter(m => m.restaurant_id === restaurantId)
+    );
   },
 
   async addMenuItem(item: Omit<MenuItem, 'id'>): Promise<MenuItem> {
+    if (isSupabaseConfigured && supabase) {
+      const { data, error } = await supabase
+        .from('menu_items')
+        .insert(item)
+        .select()
+        .single();
+
+      if (error) {
+        console.error('[Supabase addMenuItem] Failed:', error);
+        throw error;
+      }
+
+      return data;
+    }
+
     return fetchApi<MenuItem>('/menu-items', {
       method: 'POST',
       body: JSON.stringify(item)
@@ -270,6 +332,22 @@ console.log('[Supabase getTableByToken]', { token, data, error });
   },
 
   async updateMenuItem(id: string, updates: Partial<MenuItem>): Promise<MenuItem> {
+    if (isSupabaseConfigured && supabase) {
+      const { data, error } = await supabase
+        .from('menu_items')
+        .update(updates)
+        .eq('id', id)
+        .select()
+        .single();
+
+      if (error) {
+        console.error('[Supabase updateMenuItem] Failed:', error);
+        throw error;
+      }
+
+      return data;
+    }
+
     return fetchApi<MenuItem>(`/menu-items/${id}`, {
       method: 'PUT',
       body: JSON.stringify(updates)
@@ -277,9 +355,27 @@ console.log('[Supabase getTableByToken]', { token, data, error });
   },
 
   async deleteMenuItem(id: string): Promise<void> {
+    if (isSupabaseConfigured && supabase) {
+      const { data, error } = await supabase
+        .from('menu_items')
+        .delete()
+        .eq('id', id)
+        .select('id');
+
+      if (error) {
+        console.error('[Supabase deleteMenuItem] Failed:', error);
+        throw error;
+      }
+
+      if (!data || data.length === 0) {
+        throw new Error('Menu item was not deleted. It may not exist or you may not have permission.');
+      }
+
+      return;
+    }
+
     await fetchApi(`/menu-items/${id}`, { method: 'DELETE' });
   },
-
   // SETTINGS
   async getSettings(restaurantId: string): Promise<RestaurantSettings> {
     return fetchApi<RestaurantSettings>(`/settings?restaurantId=${restaurantId}`, {}, INITIAL_SETTINGS[0]);
