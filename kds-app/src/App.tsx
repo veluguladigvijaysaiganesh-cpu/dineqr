@@ -1,3 +1,4 @@
+﻿import KDSAuth from './KDSAuth';
 import React, { useEffect, useState, useRef } from 'react';
 import {
   dbClient,
@@ -31,7 +32,7 @@ import {
 
 type FilterTab = 'active' | 'new' | 'preparing' | 'ready' | 'served';
 
-export const App: React.FC = () => {
+const KitchenDashboard: React.FC = () => {
   const [restaurants, setRestaurants] = useState<Restaurant[]>([]);
   const [selectedRestaurant, setSelectedRestaurant] = useState<Restaurant | null>(null);
   const [orders, setOrders] = useState<Order[]>([]);
@@ -96,7 +97,7 @@ export const App: React.FC = () => {
         if (soundEnabled) {
           soundAlert.playNewOrderChime();
         }
-        showActionNotification(`🔔 New Order Received: ${event.payload?.order_number || 'Just now'}!`);
+        showActionNotification(`ðŸ”” New Order Received: ${event.payload?.order_number || 'Just now'}!`);
       }
       loadOrders(selectedRestaurant.id);
     });
@@ -137,7 +138,7 @@ export const App: React.FC = () => {
     await dbClient.updateOrderStatus(order.id, 'preparing', {
       notes: 'Station chef started cooking'
     });
-    showActionNotification(`🔥 Started cooking Ticket #${order.order_number}`);
+    showActionNotification(`ðŸ”¥ Started cooking Ticket #${order.order_number}`);
     if (selectedRestaurant) loadOrders(selectedRestaurant.id);
   };
 
@@ -146,7 +147,7 @@ export const App: React.FC = () => {
     await dbClient.updateOrderStatus(order.id, 'ready', {
       notes: 'Plated & Ready for waiter pickup'
     });
-    showActionNotification(`🍽️ Plated & Ready to Serve: Ticket #${order.order_number}`);
+    showActionNotification(`ðŸ½ï¸ Plated & Ready to Serve: Ticket #${order.order_number}`);
     if (selectedRestaurant) loadOrders(selectedRestaurant.id);
   };
 
@@ -155,7 +156,7 @@ export const App: React.FC = () => {
     await dbClient.updateOrderStatus(order.id, 'served', {
       notes: 'Delivered to dining table'
     });
-    showActionNotification(`✅ Completed & Served: Ticket #${order.order_number}`);
+    showActionNotification(`âœ… Completed & Served: Ticket #${order.order_number}`);
     if (selectedRestaurant) loadOrders(selectedRestaurant.id);
   };
 
@@ -164,7 +165,7 @@ export const App: React.FC = () => {
     await dbClient.updateOrderStatus(order.id, 'preparing', {
       notes: 'Recalled back to prep station'
     });
-    showActionNotification(`↩️ Recalled Ticket #${order.order_number} back to Cooking`);
+    showActionNotification(`â†©ï¸ Recalled Ticket #${order.order_number} back to Cooking`);
     if (selectedRestaurant) loadOrders(selectedRestaurant.id);
   };
 
@@ -174,7 +175,7 @@ export const App: React.FC = () => {
     await dbClient.updateOrderStatus(order.id, 'cancelled', {
       notes: `Rejected by Kitchen: ${reason}`
     });
-    showActionNotification(`❌ Rejected Ticket #${order.order_number}`);
+    showActionNotification(`âŒ Rejected Ticket #${order.order_number}`);
     if (selectedRestaurant) loadOrders(selectedRestaurant.id);
   };
 
@@ -258,7 +259,7 @@ export const App: React.FC = () => {
               </select>
 
               <span className="text-[11px] text-stone-400 hidden sm:inline">
-                • {activeCount} Active Tickets
+                â€¢ {activeCount} Active Tickets
               </span>
             </div>
           </div>
@@ -535,7 +536,7 @@ export const App: React.FC = () => {
                       </h3>
                       {order.customer_name && (
                         <span className="text-[11px] text-stone-300 font-semibold block truncate max-w-[140px]">
-                          👤 {order.customer_name}
+                          ðŸ‘¤ {order.customer_name}
                         </span>
                       )}
                     </div>
@@ -602,14 +603,14 @@ export const App: React.FC = () => {
                                   {item.item_name}
                                 </span>
                                 <span className="font-mono font-black text-sm text-orange-400 flex-shrink-0">
-                                  ×{item.quantity}
+                                  Ã—{item.quantity}
                                 </span>
                               </div>
 
                               {/* Special Cooking Note for Item */}
                               {item.special_instructions && (
                                 <p className="text-[11px] font-bold text-amber-300 bg-amber-950/60 border border-amber-500/30 px-2 py-0.5 rounded-md mt-1">
-                                  ⚠️ {item.special_instructions}
+                                  âš ï¸ {item.special_instructions}
                                 </p>
                               )}
                             </div>
@@ -700,12 +701,18 @@ export const App: React.FC = () => {
         </div>
 
         <div>
-          <span>DineQR Industrial KDS • Dedicated Kitchen Terminal</span>
+          <span>DineQR Industrial KDS â€¢ Dedicated Kitchen Terminal</span>
         </div>
       </footer>
     </div>
   );
 };
+const App: React.FC = () => {
+  return (
+    <KDSAuth>
+      <KitchenDashboard />
+    </KDSAuth>
+  );
+};
 
 export default App;
-
