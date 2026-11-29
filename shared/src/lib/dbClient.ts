@@ -53,30 +53,35 @@ const realtimeListeners = new Set<(event: { type: string; payload: any }) => voi
 
 function initSharedEventSource() {
   if (typeof window === 'undefined' || typeof EventSource === 'undefined') return;
+
+  // Supabase is the realtime provider in deployed environments.
+  // Do not connect to the local backend SSE endpoint on Vercel.
+  if (isSupabaseConfigured) return;
+
+  // Only use the shared backend SSE in local development.
   if (sharedEventSource) return;
 
   try {
     sharedEventSource = new EventSource(`${API_BASE}/realtime`);
-    
+
     sharedEventSource.onmessage = (event) => {
       try {
         const data = JSON.parse(event.data);
         if (data && data.type) {
-          // Notify all active listeners
           realtimeListeners.forEach(listener => listener(data));
-          // Also broadcast locally
           broadcastLocalEvent(data.type, data.payload);
         }
       } catch (err) {}
     };
 
     sharedEventSource.onerror = () => {
-      // Reconnect handled automatically by EventSource
+      // EventSource handles reconnects automatically.
     };
   } catch (e) {
-    console.warn('Could not connect to shared backend SSE, falling back to local events', e);
+    console.warn('Could not connect to shared backend SSE', e);
   }
 }
+
 
 if (typeof window !== 'undefined') {
   initSharedEventSource();
@@ -290,15 +295,27 @@ console.log('[Supabase getTableByToken]', { token, data, error });
   // ORDERS
   async getOrders(restaurantId: string): Promise<Order[]> {
     if (isSupabaseConfigured && supabase) {
-      const { data } = await supabase
-        .from('orders')
-        .select('*, items:order_items(*), table:restaurant_tables(*)')
-        .eq('restaurant_id', restaurantId)
-        .order('placed_at', { ascending: false });
-      if (data) return data;
+        const { data, error } = await supabase
+            .from('orders')
+            .select('*, items:order_items(*), table:restaurant_tables(*)')
+            .eq('restaurant_id', restaurantId)
+            .order('placed_at', { ascending: false });
+
+        if (error) {
+            console.error('[Supabase getOrders] Failed:', error);
+            throw error;
+        }
+
+        console.log('[Supabase getOrders] Orders fetched:', data?.length ?? 0);
+        return data ?? [];
     }
-    return fetchApi<Order[]>(`/orders?restaurantId=${restaurantId}`, {}, INITIAL_ORDERS.filter(o => o.restaurant_id === restaurantId));
-  },
+
+    return fetchApi<Order[]>(
+        `/orders?restaurantId=${restaurantId}`,
+        {},
+        INITIAL_ORDERS.filter(o => o.restaurant_id === restaurantId)
+    );
+},
 
  async getOrder(orderId: string): Promise<Order | null> {
   if (isSupabaseConfigured && supabase) {

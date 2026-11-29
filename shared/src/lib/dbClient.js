@@ -30,6 +30,11 @@ const realtimeListeners = new Set();
 function initSharedEventSource() {
     if (typeof window === 'undefined' || typeof EventSource === 'undefined')
         return;
+    // Supabase is the realtime provider in deployed environments.
+    // Do not connect to the local backend SSE endpoint on Vercel.
+    if (isSupabaseConfigured)
+        return;
+    // Only use the shared backend SSE in local development.
     if (sharedEventSource)
         return;
     try {
@@ -38,20 +43,18 @@ function initSharedEventSource() {
             try {
                 const data = JSON.parse(event.data);
                 if (data && data.type) {
-                    // Notify all active listeners
                     realtimeListeners.forEach(listener => listener(data));
-                    // Also broadcast locally
                     broadcastLocalEvent(data.type, data.payload);
                 }
             }
             catch (err) { }
         };
         sharedEventSource.onerror = () => {
-            // Reconnect handled automatically by EventSource
+            // EventSource handles reconnects automatically.
         };
     }
     catch (e) {
-        console.warn('Could not connect to shared backend SSE, falling back to local events', e);
+        console.warn('Could not connect to shared backend SSE', e);
     }
 }
 if (typeof window !== 'undefined') {
@@ -259,13 +262,17 @@ export const dbClient = {
     // ORDERS
     async getOrders(restaurantId) {
         if (isSupabaseConfigured && supabase) {
-            const { data } = await supabase
+            const { data, error } = await supabase
                 .from('orders')
                 .select('*, items:order_items(*), table:restaurant_tables(*)')
                 .eq('restaurant_id', restaurantId)
                 .order('placed_at', { ascending: false });
-            if (data)
-                return data;
+            if (error) {
+                console.error('[Supabase getOrders] Failed:', error);
+                throw error;
+            }
+            console.log('[Supabase getOrders] Orders fetched:', data?.length ?? 0);
+            return data ?? [];
         }
         return fetchApi(`/orders?restaurantId=${restaurantId}`, {}, INITIAL_ORDERS.filter(o => o.restaurant_id === restaurantId));
     },
