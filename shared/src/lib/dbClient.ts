@@ -51,6 +51,24 @@ function broadcastLocalEvent(type: string, payload: any) {
 let sharedEventSource: EventSource | null = null;
 const realtimeListeners = new Set<(event: { type: string; payload: any }) => void>();
 
+// Reuse one Supabase Realtime channel per restaurant.
+const restaurantOrderChannels = new Map<string, {
+  channel: any;
+  callbacks: Set<(event: { type: string; order: Order }) => void>;
+}>();
+
+// Reuse one Supabase Realtime channel per restaurant.
+// Multiple components can register callbacks on the same channel.
+type OrdersRealtimeCallback = (event: { type: string; order: Order }) => void;
+
+const ordersRealtimeSubscriptions = new Map<
+  string,
+  {
+    channel: any;
+    callbacks: Set<OrdersRealtimeCallback>;
+  }
+>();
+
 function initSharedEventSource() {
   if (typeof window === 'undefined' || typeof EventSource === 'undefined') return;
 
@@ -571,46 +589,66 @@ console.log('[Supabase getTableByToken]', { token, data, error });
   ): () => void {
     initSharedEventSource();
 
-    // 1. SSE listener from shared backend
+    // 1. Register the shared backend SSE listener.
     const sseListener = (event: { type: string; payload: any }) => {
-      if (['ORDER_PLACED', 'ORDER_STATUS_CHANGED'].includes(event.type)) {
-        if (event.payload?.restaurant_id === restaurantId) {
-          callback({
-            type: event.type,
-            order: event.payload
-          });
-        }
+      if (
+        ['ORDER_PLACED', 'ORDER_STATUS_CHANGED'].includes(event.type) &&
+        event.payload?.restaurant_id === restaurantId
+      ) {
+        callback({ type: event.type, order: event.payload });
       }
     };
     realtimeListeners.add(sseListener);
 
-    // 2. Supabase Realtime channel (if configured)
-    let supabaseChannel: any = null;
+    // 2. Reuse one Supabase channel per restaurant.
     if (isSupabaseConfigured && supabase) {
-      supabaseChannel = supabase
-        .channel(`restaurant_orders_${restaurantId}`)
-        .on(
-          'postgres_changes',
-          { event: '*', schema: 'public', table: 'orders', filter: `restaurant_id=eq.${restaurantId}` },
-          async (payload: any) => {
-            if (payload.new?.id) {
+      let entry = restaurantOrderChannels.get(restaurantId);
+
+      if (!entry) {
+        const callbacks = new Set<
+          (event: { type: string; order: Order }) => void
+        >();
+
+        const channel = supabase
+          .channel(`restaurant_orders_${restaurantId}`)
+          .on(
+            'postgres_changes',
+            {
+              event: '*',
+              schema: 'public',
+              table: 'orders',
+              filter: `restaurant_id=eq.${restaurantId}`
+            },
+            async (payload: any) => {
+              if (!payload.new?.id) return;
+
               const fullOrder = await this.getOrder(payload.new.id);
-              if (fullOrder) {
-                callback({
-                  type: payload.eventType === 'INSERT' ? 'ORDER_PLACED' : 'ORDER_STATUS_CHANGED',
-                  order: fullOrder
-                });
-              }
+              if (!fullOrder) return;
+
+              const event = {
+                type: payload.eventType === 'INSERT'
+                  ? 'ORDER_PLACED'
+                  : 'ORDER_STATUS_CHANGED',
+                order: fullOrder
+              };
+
+              callbacks.forEach(listener => listener(event));
             }
-          }
-        )
-        .subscribe();
+          )
+          .subscribe();
+
+        entry = { channel, callbacks };
+        restaurantOrderChannels.set(restaurantId, entry);
+      }
+
+      entry.callbacks.add(callback);
     }
 
-    // 3. Local cross-tab broadcast fallback
+    // 3. Local cross-tab broadcast fallback.
     const handleLocal = (e: any) => {
       const detail = e.detail || e.data;
-      if (!detail || !detail.payload) return;
+      if (!detail?.payload) return;
+
       if (detail.payload.restaurant_id === restaurantId) {
         callback({
           type: detail.type,
@@ -622,24 +660,38 @@ console.log('[Supabase getTableByToken]', { token, data, error });
     if (localBroadcastChannel) {
       localBroadcastChannel.addEventListener('message', handleLocal);
     }
+
     if (typeof window !== 'undefined') {
       window.addEventListener('qr_sys_realtime_local', handleLocal);
     }
 
+    // 4. Cleanup this listener and remove the channel when unused.
     return () => {
       realtimeListeners.delete(sseListener);
-      if (supabaseChannel && supabase) {
-        supabase.removeChannel(supabaseChannel);
+
+      const entry = restaurantOrderChannels.get(restaurantId);
+
+      if (entry) {
+        entry.callbacks.delete(callback);
+
+        if (entry.callbacks.size === 0) {
+          restaurantOrderChannels.delete(restaurantId);
+
+          if (supabase) {
+            supabase.removeChannel(entry.channel);
+          }
+        }
       }
+
       if (localBroadcastChannel) {
         localBroadcastChannel.removeEventListener('message', handleLocal);
       }
+
       if (typeof window !== 'undefined') {
         window.removeEventListener('qr_sys_realtime_local', handleLocal);
       }
     };
   },
-
   subscribeToOrder(
     orderId: string,
     callback: (order: Order) => void

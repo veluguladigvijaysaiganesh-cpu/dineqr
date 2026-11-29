@@ -27,6 +27,9 @@ function broadcastLocalEvent(type, payload) {
 // Global EventSource connection to shared backend
 let sharedEventSource = null;
 const realtimeListeners = new Set();
+// Reuse one Supabase Realtime channel per restaurant.
+const restaurantOrderChannels = new Map();
+const ordersRealtimeSubscriptions = new Map();
 function initSharedEventSource() {
     if (typeof window === 'undefined' || typeof EventSource === 'undefined')
         return;
@@ -460,40 +463,50 @@ export const dbClient = {
     // REALTIME SUBSCRIPTIONS
     subscribeToOrders(restaurantId, callback) {
         initSharedEventSource();
-        // 1. SSE listener from shared backend
+        // 1. Register the shared backend SSE listener.
         const sseListener = (event) => {
-            if (['ORDER_PLACED', 'ORDER_STATUS_CHANGED'].includes(event.type)) {
-                if (event.payload?.restaurant_id === restaurantId) {
-                    callback({
-                        type: event.type,
-                        order: event.payload
-                    });
-                }
+            if (['ORDER_PLACED', 'ORDER_STATUS_CHANGED'].includes(event.type) &&
+                event.payload?.restaurant_id === restaurantId) {
+                callback({ type: event.type, order: event.payload });
             }
         };
         realtimeListeners.add(sseListener);
-        // 2. Supabase Realtime channel (if configured)
-        let supabaseChannel = null;
+        // 2. Reuse one Supabase channel per restaurant.
         if (isSupabaseConfigured && supabase) {
-            supabaseChannel = supabase
-                .channel(`restaurant_orders_${restaurantId}`)
-                .on('postgres_changes', { event: '*', schema: 'public', table: 'orders', filter: `restaurant_id=eq.${restaurantId}` }, async (payload) => {
-                if (payload.new?.id) {
+            let entry = restaurantOrderChannels.get(restaurantId);
+            if (!entry) {
+                const callbacks = new Set();
+                const channel = supabase
+                    .channel(`restaurant_orders_${restaurantId}`)
+                    .on('postgres_changes', {
+                    event: '*',
+                    schema: 'public',
+                    table: 'orders',
+                    filter: `restaurant_id=eq.${restaurantId}`
+                }, async (payload) => {
+                    if (!payload.new?.id)
+                        return;
                     const fullOrder = await this.getOrder(payload.new.id);
-                    if (fullOrder) {
-                        callback({
-                            type: payload.eventType === 'INSERT' ? 'ORDER_PLACED' : 'ORDER_STATUS_CHANGED',
-                            order: fullOrder
-                        });
-                    }
-                }
-            })
-                .subscribe();
+                    if (!fullOrder)
+                        return;
+                    const event = {
+                        type: payload.eventType === 'INSERT'
+                            ? 'ORDER_PLACED'
+                            : 'ORDER_STATUS_CHANGED',
+                        order: fullOrder
+                    };
+                    callbacks.forEach(listener => listener(event));
+                })
+                    .subscribe();
+                entry = { channel, callbacks };
+                restaurantOrderChannels.set(restaurantId, entry);
+            }
+            entry.callbacks.add(callback);
         }
-        // 3. Local cross-tab broadcast fallback
+        // 3. Local cross-tab broadcast fallback.
         const handleLocal = (e) => {
             const detail = e.detail || e.data;
-            if (!detail || !detail.payload)
+            if (!detail?.payload)
                 return;
             if (detail.payload.restaurant_id === restaurantId) {
                 callback({
@@ -508,10 +521,18 @@ export const dbClient = {
         if (typeof window !== 'undefined') {
             window.addEventListener('qr_sys_realtime_local', handleLocal);
         }
+        // 4. Cleanup this listener and remove the channel when unused.
         return () => {
             realtimeListeners.delete(sseListener);
-            if (supabaseChannel && supabase) {
-                supabase.removeChannel(supabaseChannel);
+            const entry = restaurantOrderChannels.get(restaurantId);
+            if (entry) {
+                entry.callbacks.delete(callback);
+                if (entry.callbacks.size === 0) {
+                    restaurantOrderChannels.delete(restaurantId);
+                    if (supabase) {
+                        supabase.removeChannel(entry.channel);
+                    }
+                }
             }
             if (localBroadcastChannel) {
                 localBroadcastChannel.removeEventListener('message', handleLocal);
