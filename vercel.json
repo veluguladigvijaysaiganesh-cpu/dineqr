@@ -1,5 +1,4 @@
 {
-  "buildCommand": "pnpm --filter shared build && pnpm --filter customer-app build",
-  "outputDirectory": "customer-app/dist",
+  "$schema": "https://openapi.vercel.sh/vercel.json",
   "installCommand": "pnpm install --frozen-lockfile"
 }
